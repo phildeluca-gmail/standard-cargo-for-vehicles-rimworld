@@ -1,4 +1,6 @@
+using System;
 using System.Collections.Generic;
+using System.Reflection;
 using HarmonyLib;
 using RimWorld;
 using StandardCargoForVehicles.Apply;
@@ -10,36 +12,72 @@ using Verse;
 
 namespace StandardCargoForVehicles.Patches
 {
-    // Patches Pawn.GetGizmos to add two commands to a selected vehicle:
-    // "Load standard cargo" (decision 1) and "Cargo templates" (decision 13).
+    // Adds two commands to a selected vehicle: "Load standard cargo"
+    // (decision 1) and "Cargo templates" (decision 13).
     //
-    // Why a gizmo and not the right-click float menu, which is what decision 1
-    // literally says: a vehicle's right-click is intercepted by Vehicle
-    // Framework's own FloatMenuMulti, and DoNotBeLazy already had to Harmony-
-    // patch that type to get its own options to survive. Doing the same here
-    // means a second mod patching VF's menu construction, and the two would
-    // have to agree. The gizmo reaches the same place - select a vehicle,
-    // click, pick a template from a list - with none of that coupling. See
-    // architecture 3.5.
+    // PATCHED BY HAND ON Vehicles.VehiclePawn.GetGizmos, NOT ON
+    // Pawn.GetGizmos, and that distinction is the whole reason this file
+    // exists twice over.
     //
-    // VehiclePawn derives from Pawn, so patching Pawn.GetGizmos needs no VF
-    // type at compile time; the test is a runtime type check in VehicleReader.
-    [HarmonyPatch(typeof(Pawn), nameof(Pawn.GetGizmos))]
+    // The first version used [HarmonyPatch(typeof(Pawn), "GetGizmos")] on the
+    // reasoning that VehiclePawn derives from Pawn. It shipped, installed
+    // clean, logged "Loaded" on startup - and no button ever appeared.
+    // Harmony patches the SPECIFIC method it is given; VehiclePawn overrides
+    // GetGizmos, so a patch on the base class is simply never reached. Do
+    // Not Be Lazy had already learned the same lesson from the other
+    // direction, having to patch Vehicles.FloatMenuMulti by name because VF
+    // intercepts its own UI, and this mod made the mistake anyway.
+    //
+    // Applied manually after PatchAll because PatchAll cannot resolve a type
+    // this assembly does not reference. Everything stays soft: no
+    // Vehicles.dll in lib\, no compile-time type reference, and an absent
+    // Vehicle Framework means TryPatch does nothing.
+    //
+    // The postfix takes `object __instance` rather than a typed vehicle -
+    // Harmony fills it whatever the declaring type is, and naming that type
+    // here would be the compile-time reference the whole design avoids.
     public static class VehicleGizmoPatch
     {
-        public static IEnumerable<Gizmo> Postfix(IEnumerable<Gizmo> gizmos, Pawn __instance)
+        public static void TryPatch(Harmony harmony)
         {
-            foreach (Gizmo g in gizmos)
+            if (!VehicleReader.Available)
+            {
+                return;
+            }
+
+            MethodInfo target = VehicleReader.VehiclePawnGetGizmos();
+            if (target == null)
+            {
+                Logger.Warning("Vehicles.VehiclePawn.GetGizmos did not resolve - no cargo template buttons will appear on a vehicle. This is the whole user interface, so the mod will do nothing visible.");
+                return;
+            }
+
+            try
+            {
+                harmony.Patch(target, postfix: new HarmonyMethod(typeof(VehicleGizmoPatch), nameof(Postfix)));
+                Log.Message("[StandardCargoForVehicles] Patched Vehicles.VehiclePawn.GetGizmos - cargo template buttons will appear on a selected vehicle.");
+            }
+            catch (Exception e)
+            {
+                // A failed patch costs the buttons and nothing else. It must
+                // never take the mod, or the game's load, down with it.
+                Logger.Error("could not patch Vehicles.VehiclePawn.GetGizmos, so no cargo template buttons will appear: " + e);
+            }
+        }
+
+        public static IEnumerable<Gizmo> Postfix(IEnumerable<Gizmo> values, object __instance)
+        {
+            foreach (Gizmo g in values)
             {
                 yield return g;
             }
 
-            if (!VehicleReader.IsVehicle(__instance) || __instance.Faction != Faction.OfPlayer)
+            // Pawn is vanilla, so this cast needs no VF type. A VehiclePawn
+            // is a Pawn; if it somehow is not, we simply add nothing.
+            if (!(__instance is Pawn vehicle) || vehicle.Faction != Faction.OfPlayer)
             {
                 yield break;
             }
-
-            Pawn vehicle = __instance;
 
             yield return new Command_Action
             {
@@ -61,8 +99,7 @@ namespace StandardCargoForVehicles.Patches
 
         // Templates that suit this vehicle sit at the top; the rest are
         // listed below, greyed and unavailable - decision 3 as revised
-        // 2026-09-05 and refined the same day. A tag now decides both order
-        // and eligibility.
+        // 2026-09-05. A tag decides both order and eligibility.
         private static void OpenTemplateMenu(Pawn vehicle)
         {
             Settings settings = StandardCargoForVehiclesMod.Settings;
@@ -81,12 +118,6 @@ namespace StandardCargoForVehicles.Patches
                 var option = new FloatMenuOption(template.name + suffix,
                     () => TemplateApplier.Apply(vehicle, captured));
 
-                // Ordered 2026-09-05: "show those that fit into the vehicle
-                // near the top, and gray out any others". Disabled is what
-                // greys a FloatMenuOption in RimWorld, and greyed here means
-                // what it means everywhere else in the game - not available.
-                // A template reaches a vehicle it was not tagged for by being
-                // retagged in the editor, not by being clicked anyway.
                 if (!suits)
                 {
                     option.Disabled = true;

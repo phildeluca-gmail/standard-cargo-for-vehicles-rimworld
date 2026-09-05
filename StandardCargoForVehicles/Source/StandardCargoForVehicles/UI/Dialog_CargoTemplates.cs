@@ -1,4 +1,6 @@
 using System.Collections.Generic;
+using RimWorld;
+using StandardCargoForVehicles.Apply;
 using StandardCargoForVehicles.Compat;
 using StandardCargoForVehicles.Core;
 using StandardCargoForVehicles.Model;
@@ -19,6 +21,11 @@ namespace StandardCargoForVehicles.UI
         private readonly string openedFromDefName;
         private readonly string openedFromLabel;
 
+        // Held for the "From this vehicle" button (decision 16). The dialog
+        // still edits the GLOBAL library - this is the one thing in here
+        // that reads the vehicle it was opened from.
+        private readonly Thing openedFrom;
+
         private CargoTemplate selected;
         private Vector2 templateScroll;
         private Vector2 lineScroll;
@@ -30,6 +37,7 @@ namespace StandardCargoForVehicles.UI
 
         public Dialog_CargoTemplates(Thing openedFrom)
         {
+            this.openedFrom = openedFrom;
             openedFromDefName = VehicleReader.VehicleDefNameOf(openedFrom);
             openedFromLabel = openedFrom?.def?.LabelCap;
 
@@ -72,7 +80,36 @@ namespace StandardCargoForVehicles.UI
             Widgets.DrawMenuSection(rect);
             var inner = rect.ContractedBy(4f);
 
-            var addRect = new Rect(inner.x, inner.yMax - RowHeight, inner.width, RowHeight);
+            // Two buttons on the bottom row now: an empty template, and one
+            // captured off the vehicle this dialog was opened from
+            // (decision 16).
+            var fromRect = new Rect(inner.x, inner.yMax - RowHeight, inner.width, RowHeight);
+            bool canCapture = openedFrom != null;
+            if (Widgets.ButtonText(fromRect, "+ From this vehicle", active: canCapture))
+            {
+                CargoTemplate captured = TemplateBuilder.FromVehicle(
+                    openedFrom, (openedFromLabel ?? "Vehicle") + " loadout");
+
+                if (captured.lines.Count == 0)
+                {
+                    Messages.Message(
+                        "Standard Cargo: " + openedFrom.LabelShort + " is carrying nothing and has nothing on the way, so there was nothing to capture.",
+                        MessageTypeDefOf.RejectInput, false);
+                }
+                else
+                {
+                    Templates.Add(captured);
+                    selected = captured;
+                }
+            }
+
+            if (!canCapture)
+            {
+                TooltipHandler.TipRegion(fromRect,
+                    "Open this dialog from a vehicle to capture what it is carrying.");
+            }
+
+            var addRect = new Rect(inner.x, inner.yMax - RowHeight * 2f - 4f, inner.width, RowHeight);
             if (Widgets.ButtonText(addRect, "+ New template"))
             {
                 var created = new CargoTemplate("Template " + (Templates.Count + 1));
@@ -90,7 +127,7 @@ namespace StandardCargoForVehicles.UI
                 selected = created;
             }
 
-            var listRect = new Rect(inner.x, inner.y, inner.width, inner.height - RowHeight - 6f);
+            var listRect = new Rect(inner.x, inner.y, inner.width, inner.height - RowHeight * 2f - 10f);
             var view = new Rect(0f, 0f, listRect.width - 16f, Templates.Count * RowHeight);
             Widgets.BeginScrollView(listRect, ref templateScroll, view);
 

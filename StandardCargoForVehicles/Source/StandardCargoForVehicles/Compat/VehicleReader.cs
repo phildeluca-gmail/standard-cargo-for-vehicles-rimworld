@@ -33,6 +33,7 @@ namespace StandardCargoForVehicles.Compat
         private static PropertyInfo massUsageProp;
         private static PropertyInfo massCapacityProp;
         private static MethodInfo registerListerMethod;
+        private static FieldInfo cargoToLoadField;
 
         // The string key VF itself uses for "this vehicle is waiting to be
         // loaded". Verified 2026-09-02; a plain string, not a def.
@@ -79,6 +80,22 @@ namespace StandardCargoForVehicles.Compat
                 registerListerMethod = AccessTools.Method(reservationManagerType, "RegisterLister");
             }
 
+            // The pending manifest, straight off the vehicle. Verified
+            // 2026-09-05 by reflection over the 1.5 assembly this machine
+            // loads: a PUBLIC INSTANCE field on Vehicles.VehiclePawn, typed
+            // List<RimWorld.TransferableOneWay>.
+            //
+            // WorkGiver_CarryToVehicle.ThingOwner was tried first and was the
+            // wrong tool twice over - it is an INSTANCE method on the
+            // WorkGiver (not the vehicle) taking a VehiclePawn, so calling it
+            // needs a WorkGiver instance nobody has to hand. This field needs
+            // none of that.
+            cargoToLoadField = AccessTools.Field(vehiclePawnType, "cargoToLoad");
+            if (cargoToLoadField == null)
+            {
+                Core.Logger.Warning("Vehicles.VehiclePawn.cargoToLoad did not resolve - a template captured from a vehicle will cover only what is already aboard, not what is still on the way.");
+            }
+
             if (dialogCtor == null || transferablesField == null || recacheMethod == null)
             {
                 Core.Logger.Warning("Vehicles.Dialog_LoadCargo did not expose the members this mod needs (ctor / transferables / CalculateAndRecacheTransferables). Templates cannot be applied; the editor still works.");
@@ -104,6 +121,29 @@ namespace StandardCargoForVehicles.Compat
                 Resolve();
                 return vehiclePawnType != null;
             }
+        }
+
+        // The method the whole user interface hangs off. VehiclePawn
+        // OVERRIDES Pawn.GetGizmos, and Harmony patches the specific method
+        // it is handed - so patching the base class reaches nothing, which
+        // is exactly what shipped on 2026-09-05 and produced a mod with no
+        // buttons. DeclaredOnly is deliberate: if a future VF stops
+        // overriding it, resolving the inherited base method here would
+        // silently patch the wrong thing again.
+        public static MethodInfo VehiclePawnGetGizmos()
+        {
+            Resolve();
+            if (vehiclePawnType == null)
+            {
+                return null;
+            }
+
+            return vehiclePawnType.GetMethod(
+                "GetGizmos",
+                BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.DeclaredOnly,
+                null,
+                Type.EmptyTypes,
+                null);
         }
 
         public static bool CanApply
@@ -174,6 +214,53 @@ namespace StandardCargoForVehicles.Compat
             catch (Exception e)
             {
                 Core.Logger.Warning("could not build a cargo dialog for " + vehicle.LabelShort + ": " + e.Message);
+                return null;
+            }
+        }
+
+        // Everything the vehicle is physically carrying right now.
+        //
+        // A VehiclePawn IS a Verse.Pawn - confirmed, its base type - and VF
+        // keeps cargo in the inherited vanilla Pawn_InventoryTracker;
+        // VehiclePawn.TakeFromInventory is the giveaway. So this needs NO
+        // Vehicle Framework reflection at all, which is the best kind of
+        // compatibility code: there is nothing here for a VF update to break.
+        public static IEnumerable<Thing> CargoContents(Thing vehicle)
+        {
+            if (!(vehicle is Pawn pawn) || pawn.inventory?.innerContainer == null)
+            {
+                yield break;
+            }
+
+            foreach (Thing t in pawn.inventory.innerContainer)
+            {
+                yield return t;
+            }
+        }
+
+        // What is still being hauled TO the vehicle - VehiclePawn.cargoToLoad,
+        // a List<TransferableOneWay>. Returned as a plain IList so callers
+        // read the rows through TransferableReader and this assembly never
+        // names a VF type.
+        //
+        // Empty is ambiguous on purpose: it means "nothing pending" OR "the
+        // field did not resolve". The resolve above warns in the second case,
+        // which is where that distinction belongs.
+        public static IList PendingCargo(Thing vehicle)
+        {
+            Resolve();
+            if (cargoToLoadField == null || vehicle == null)
+            {
+                return null;
+            }
+
+            try
+            {
+                return cargoToLoadField.GetValue(vehicle) as IList;
+            }
+            catch (Exception e)
+            {
+                Core.Logger.Warning("could not read " + vehicle.LabelShort + "'s pending cargo: " + e.Message);
                 return null;
             }
         }

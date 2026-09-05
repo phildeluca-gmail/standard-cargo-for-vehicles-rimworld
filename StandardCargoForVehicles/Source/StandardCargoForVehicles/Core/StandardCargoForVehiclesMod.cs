@@ -25,6 +25,12 @@ namespace StandardCargoForVehicles.Core
             var harmony = new Harmony(HarmonyId);
             harmony.PatchAll();
 
+            // By hand, after PatchAll, because PatchAll cannot resolve a type
+            // this assembly does not reference. This is the ENTIRE user
+            // interface - see Patches/VehicleGizmoPatch for why it cannot be
+            // an attribute on Pawn.GetGizmos.
+            Patches.VehicleGizmoPatch.TryPatch(harmony);
+
             Log.Message("[StandardCargoForVehicles] Loaded. " + Settings.templates.Count + " template(s).");
         }
 
