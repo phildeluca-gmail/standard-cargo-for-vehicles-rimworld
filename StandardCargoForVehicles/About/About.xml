@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ModMetaData>
+  <packageId>phildeluca.standardcargoforvehicles</packageId>
+  <name>Standard Cargo for Vehicles</name>
+  <author>Phil DeLuca</author>
+  <supportedVersions>
+    <li>1.5</li>
+  </supportedVersions>
+  <description>Save named cargo manifests and apply them to a vehicle in one click. Select a vehicle, choose a template, and its wanted-cargo list is filled to the quantities you saved - anything already aboard counts toward the total. This mod only ever adds: it never unloads, never lowers a pending count and never replaces a manifest you set by hand. Templates are shared across every save and can be tagged for particular vehicles, which sorts them to the top of the list. Requires Vehicle Framework.</description>
+  <modDependencies>
+    <li>
+      <packageId>brrainz.harmony</packageId>
+      <displayName>Harmony</displayName>
+      <steamWorkshopUrl>steam://url/CommunityFilePage/2009463077</steamWorkshopUrl>
+    </li>
+    <!-- Decision 10. Unlike Do Not Be Lazy and RimWar Odds, which reach other
+         mods silently, this one is useless without Vehicle Framework, so
+         RimWorld warns before the game starts. This is a declaration only -
+         Vehicles.dll is NOT in lib\ and no VF type is named at compile time.
+         See scv-architecture.md section 4.1. -->
+    <li>
+      <packageId>SmashPhil.VehicleFramework</packageId>
+      <displayName>Vehicle Framework</displayName>
+      <steamWorkshopUrl>steam://url/CommunityFilePage/3014915404</steamWorkshopUrl>
+    </li>
+  </modDependencies>
+  <loadAfter>
+    <li>brrainz.harmony</li>
+    <li>SmashPhil.VehicleFramework</li>
+  </loadAfter>
+</ModMetaData>
