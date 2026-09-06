@@ -316,13 +316,158 @@ namespace StandardCargoForVehicles.Compat
             }
         }
 
-        // The commit. VF's own accept action lives in a compiler-generated
-        // closure inside BottomButtons, which has no stable name to call, so
-        // this replicates what it does instead: the transferable counts are
-        // already written, and this registers the vehicle as awaiting load so
-        // haulers pick the work up. Architecture 4.3 chose this over invoking
-        // the closure precisely because RegisterLister is a name VF is
-        // unlikely to change.
+        // HALF ONE OF THE COMMIT, and the half that was missing until
+        // 2026-09-06. VF's accept button does TWO things and the build only
+        // did the second:
+        //
+        //     vehicle.cargoToLoad = transferables.Where(t => t.CountToTransfer > 0).ToList();
+        //     ...RegisterLister(vehicle, "LoadVehicle");
+        //
+        // Writing counts onto the headless dialog's own `transferables` list
+        // writes them onto an object that is garbage a moment later. **The
+        // manifest lives on the vehicle.** Architecture 6.1.
+        //
+        // It MERGES rather than assigning, which is where this departs from
+        // VF deliberately: VF can assign because a human is looking at the
+        // whole dialog, while this mod only ever adds (decisions 6 and 12).
+        // Anything already queued that the template did not mention is
+        // carried across untouched, and no count is ever lowered.
+        //
+        // Returns the entry count of the manifest actually written, or -1 if
+        // nothing could be written.
+        public static int WriteManifest(Thing vehicle, IList dialogRows)
+        {
+            Resolve();
+            if (cargoToLoadField == null || vehicle == null || dialogRows == null)
+            {
+                Core.Logger.Warning("cannot write a manifest - VehiclePawn.cargoToLoad did not resolve.");
+                return -1;
+            }
+
+            try
+            {
+                var existing = cargoToLoadField.GetValue(vehicle) as IList;
+
+                // Built from the FIELD's own type rather than a type this
+                // assembly names, so the list handed back is exactly the one
+                // VF expects to find there.
+                var merged = (IList)Activator.CreateInstance(cargoToLoadField.FieldType);
+
+                // Which of the vehicle's existing rows a dialog row has
+                // superseded. Indexed by the unwrapped def, same as the
+                // applier - see TransferableReader.DefOf.
+                var existingByDef = new Dictionary<ThingDef, object>();
+                if (existing != null)
+                {
+                    foreach (object row in existing)
+                    {
+                        ThingDef def = TransferableReader.DefOf(row);
+                        if (def != null && !existingByDef.ContainsKey(def))
+                        {
+                            existingByDef[def] = row;
+                        }
+                    }
+                }
+
+                var superseded = new HashSet<object>();
+
+                foreach (object row in dialogRows)
+                {
+                    int wanted = TransferableReader.CountToTransfer(row);
+                    if (wanted <= 0)
+                    {
+                        continue;
+                    }
+
+                    ThingDef def = TransferableReader.DefOf(row);
+                    if (def != null && existingByDef.TryGetValue(def, out object old))
+                    {
+                        int already = TransferableReader.CountToTransfer(old);
+
+                        // Never lower. The dialog's row is the fresher of the
+                        // two - its ceiling reflects what the colony holds
+                        // now - so it is preferred, but only if taking it
+                        // does not cost the vehicle something it had already
+                        // been promised.
+                        if (wanted < already)
+                        {
+                            TransferableReader.SetCount(row, already);
+                            wanted = TransferableReader.CountToTransfer(row);
+                        }
+
+                        superseded.Add(old);
+                        if (wanted < already)
+                        {
+                            // The row could not be raised that far, so the
+                            // old promise stands instead of being cut.
+                            merged.Add(old);
+                            continue;
+                        }
+                    }
+
+                    merged.Add(row);
+                }
+
+                // Everything queued that the template never mentioned.
+                //
+                // A row whose def is null is DROPPED rather than carried
+                // across. This is not theoretical: the 2026-09-06 log shows
+                // three of them on load -
+                //
+                //   Could not resolve reference to object with loadID
+                //   Thing_RawRice16738660 ... curParent=RimWorld.TransferableOneWay
+                //   Some of the things were null after loading.
+                //
+                // A saved manifest holds direct Thing references, and those
+                // go stale when the thing is eaten, burned or hauled away
+                // between sessions. Such a row names nothing haulable, so
+                // carrying it forward preserves nothing and leaves a dead
+                // entry in the manifest for a hauler to trip over.
+                int dead = 0;
+                if (existing != null)
+                {
+                    foreach (object row in existing)
+                    {
+                        if (superseded.Contains(row) || TransferableReader.CountToTransfer(row) <= 0)
+                        {
+                            continue;
+                        }
+
+                        if (TransferableReader.DefOf(row) == null)
+                        {
+                            dead++;
+                            continue;
+                        }
+
+                        merged.Add(row);
+                    }
+                }
+
+                if (dead > 0)
+                {
+                    Core.Logger.Message("dropped " + dead + " dead manifest row(s) on "
+                        + vehicle.LabelShort + " - their things no longer exist");
+                }
+
+                cargoToLoadField.SetValue(vehicle, merged);
+                return merged.Count;
+            }
+            catch (Exception e)
+            {
+                Core.Logger.Warning("could not write " + vehicle.LabelShort + "'s manifest: " + e.Message);
+                return -1;
+            }
+        }
+
+        // HALF TWO OF THE COMMIT. VF's own accept action lives in a
+        // compiler-generated closure inside BottomButtons, which has no
+        // stable name to call, so this replicates what it does instead.
+        // Architecture 4.3 chose this over invoking the closure precisely
+        // because RegisterLister is a name VF is unlikely to change.
+        //
+        // **Call WriteManifest first.** Registering a vehicle whose
+        // cargoToLoad is still empty is exactly the bug of 2026-09-05: it
+        // logs success and nothing hauls.
         public static bool RegisterAwaitingLoad(Thing vehicle)
         {
             Resolve();

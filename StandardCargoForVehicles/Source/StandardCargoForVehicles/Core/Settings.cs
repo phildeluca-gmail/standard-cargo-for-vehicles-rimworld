@@ -11,7 +11,16 @@ namespace StandardCargoForVehicles.Core
     // rather than dropped from storage.
     public class Settings : ModSettings
     {
+        // Bumped whenever the meaning of stored data changes, so a
+        // conversion runs once and not on every load. 1 is the 2026-09-06
+        // identity rule - see Core/TemplateMigration.
+        public const int CurrentFormatVersion = 1;
+
         public List<CargoTemplate> templates = new List<CargoTemplate>();
+
+        // 0 for anything saved before the conversion existed, which is
+        // exactly what the default gives us for free.
+        public int formatVersion;
 
         // Off by default, and it must be. DoNotBeLazy lost three sessions of
         // evidence to logging that fired per click; this mod logs once per
@@ -23,6 +32,7 @@ namespace StandardCargoForVehicles.Core
             base.ExposeData();
             Scribe_Collections.Look(ref templates, "templates", LookMode.Deep);
             Scribe_Values.Look(ref verboseLogging, "verboseLogging", false);
+            Scribe_Values.Look(ref formatVersion, "formatVersion", 0);
 
             if (templates == null)
             {

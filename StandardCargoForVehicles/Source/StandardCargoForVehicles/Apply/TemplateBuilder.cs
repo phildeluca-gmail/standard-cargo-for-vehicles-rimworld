@@ -1,5 +1,6 @@
 using System.Collections;
 using System.Collections.Generic;
+using RimWorld;
 using StandardCargoForVehicles.Compat;
 using StandardCargoForVehicles.Model;
 using Verse;
@@ -35,15 +36,28 @@ namespace StandardCargoForVehicles.Apply
             int queued = 0;
 
             // --- half one: what is physically aboard ---
+            //
+            // Keyed on the UNWRAPPED def. Every minifiable building in the
+            // game collapses to `MinifiedThing` or `MinifiedTree`, so keying
+            // on `t.def` merged a crated bed, table and console into one line
+            // reading "minified thing x 3" - architecture 2.4. The outer
+            // stackCount is still the right number: one crate is one
+            // building.
             foreach (Thing t in VehicleReader.CargoContents(vehicle))
             {
-                if (t?.def == null || t.stackCount <= 0)
+                if (t == null || t.stackCount <= 0)
                 {
                     continue;
                 }
 
-                counts.TryGetValue(t.def, out int have);
-                counts[t.def] = have + t.stackCount;
+                ThingDef def = t.GetInnerIfMinified()?.def;
+                if (def == null)
+                {
+                    continue;
+                }
+
+                counts.TryGetValue(def, out int have);
+                counts[def] = have + t.stackCount;
                 aboard += t.stackCount;
             }
 

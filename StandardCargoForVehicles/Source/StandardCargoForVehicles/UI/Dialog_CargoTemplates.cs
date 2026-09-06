@@ -322,22 +322,53 @@ namespace StandardCargoForVehicles.UI
         }
 
         // Decision 7: exact ThingDef, no stuff and no quality, so the picker
-        // is a flat list of haulable defs and nothing more.
+        // is a flat list of defs and nothing more.
+        //
+        // Two clauses were added 2026-09-06 (architecture 3.8, "the word
+        // minified never appears"):
+        //
+        //   - crate defs are EXCLUDED. `MinifiedThing` and `MinifiedTree` are
+        //     ordinary haulable items as far as RimWorld is concerned, so the
+        //     old filter offered exactly one entry called "minified thing" -
+        //     useless, because every minifiable building in the game shares
+        //     it.
+        //   - minifiable BUILDINGS are INCLUDED, by their own name. They are
+        //     not `ThingCategory.Item` and are not `EverHaulable`, so nothing
+        //     else in this filter would reach them.
         private void OpenAddItemMenu()
         {
             var options = new List<FloatMenuOption>();
             foreach (ThingDef def in DefDatabase<ThingDef>.AllDefsListForReading)
             {
-                if (def.EverHaulable && def.category == ThingCategory.Item)
+                if (!IsOfferable(def))
                 {
-                    ThingDef captured = def;
-                    options.Add(new FloatMenuOption(def.LabelCap, () =>
-                        selected.lines.Add(new CargoLine(captured.defName, 1))));
+                    continue;
                 }
+
+                ThingDef captured = def;
+                options.Add(new FloatMenuOption(def.LabelCap, () =>
+                    selected.lines.Add(new CargoLine(captured.defName, 1))));
             }
 
             options.SortBy(o => o.Label);
             Find.WindowStack.Add(new FloatMenu(options));
+        }
+
+        private static bool IsOfferable(ThingDef def)
+        {
+            if (def == null || IsCrate(def))
+            {
+                return false;
+            }
+
+            return (def.EverHaulable && def.category == ThingCategory.Item) || def.Minifiable;
+        }
+
+        // MinifiedTree derives from MinifiedThing, so one test covers both -
+        // and any modded crate class that does the same.
+        private static bool IsCrate(ThingDef def)
+        {
+            return def.thingClass != null && typeof(MinifiedThing).IsAssignableFrom(def.thingClass);
         }
 
         public override void PreClose()

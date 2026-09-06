@@ -1,5 +1,6 @@
 using System;
 using System.Reflection;
+using RimWorld;
 using Verse;
 
 namespace StandardCargoForVehicles.Compat
@@ -46,8 +47,9 @@ namespace StandardCargoForVehicles.Compat
             }
         }
 
-        // The ThingDef this row stands for, or null.
-        public static ThingDef DefOf(object transferable)
+        // The row's first Thing, or null. Everything below reads through
+        // this rather than touching the property twice.
+        private static Thing AnyThing(object transferable)
         {
             if (transferable == null)
             {
@@ -62,13 +64,48 @@ namespace StandardCargoForVehicles.Compat
 
             try
             {
-                var thing = anyThingProp.GetValue(transferable, null) as Thing;
-                return thing?.def;
+                return anyThingProp.GetValue(transferable, null) as Thing;
             }
             catch (Exception e)
             {
                 Core.Logger.Warning("AnyThing threw: " + e.Message);
                 return null;
+            }
+        }
+
+        // The ThingDef this row stands for, or null - and for a crated
+        // building that is the def of the BUILDING, not the crate.
+        //
+        // Every minifiable building in the game collapses to one of two defs
+        // (`MinifiedThing`, `MinifiedTree`), so `thing.def` cannot tell a bed
+        // from a table. `GetInnerIfMinified` is vanilla and returns the thing
+        // itself when it is not minified, so this is safe for every row.
+        // Architecture 2.4 - this one call is what makes every caller above
+        // speak in real defs.
+        public static ThingDef DefOf(object transferable)
+        {
+            return AnyThing(transferable)?.GetInnerIfMinified()?.def;
+        }
+
+        // What one unit of this row actually weighs, for the mass advisory
+        // (architecture 2.5). `ThingDef.BaseMass` is the def's abstract mass:
+        // blind to stuff, and for a crated building it prices the empty crate.
+        // The Thing's own stat is neither.
+        public static float MassOf(object transferable)
+        {
+            Thing thing = AnyThing(transferable);
+            if (thing == null)
+            {
+                return 0f;
+            }
+
+            try
+            {
+                return thing.GetStatValue(StatDefOf.Mass);
+            }
+            catch
+            {
+                return 0f;
             }
         }
 
