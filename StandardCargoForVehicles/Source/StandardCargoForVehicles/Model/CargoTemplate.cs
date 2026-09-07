@@ -77,6 +77,81 @@ namespace StandardCargoForVehicles.Model
                 || suitedVehicleDefs.Contains(vehicleDefName);
         }
 
+        // A faithful copy, name and all - what the editor drafts from.
+        // Clone() below is the "Copy" button and deliberately renames; using
+        // it for a draft would rename the template every time you looked at
+        // it. Added 2026-09-07 with the draft editing, architecture 7.
+        public CargoTemplate CloneExact()
+        {
+            var copy = new CargoTemplate(name);
+            foreach (CargoLine line in lines)
+            {
+                copy.lines.Add(new CargoLine(line.defName, line.count));
+            }
+
+            copy.suitedVehicleDefs = new List<string>(suitedVehicleDefs);
+            return copy;
+        }
+
+        // Whether this template says the same thing as another. The editor's
+        // dirty test, so that typing a character and typing it back leaves
+        // the draft clean - a change FLAG would call that dirty and prompt
+        // over nothing.
+        //
+        // Line order is compared, not just line content: order is fill
+        // priority (decision 15), so the same lines in a different order are
+        // a different template.
+        public bool ContentEquals(CargoTemplate other)
+        {
+            if (other == null)
+            {
+                return false;
+            }
+
+            if (name != other.name
+                || lines.Count != other.lines.Count
+                || suitedVehicleDefs.Count != other.suitedVehicleDefs.Count)
+            {
+                return false;
+            }
+
+            for (int i = 0; i < lines.Count; i++)
+            {
+                if (lines[i].defName != other.lines[i].defName
+                    || lines[i].count != other.lines[i].count)
+                {
+                    return false;
+                }
+            }
+
+            // Tags are a set - the order they were ticked in means nothing.
+            foreach (string tag in suitedVehicleDefs)
+            {
+                if (!other.suitedVehicleDefs.Contains(tag))
+                {
+                    return false;
+                }
+            }
+
+            return true;
+        }
+
+        // Overwrite this template's contents from another, keeping the same
+        // object so every reference to it stays valid.
+        public void CopyFrom(CargoTemplate other)
+        {
+            name = other.name;
+
+            lines.Clear();
+            foreach (CargoLine line in other.lines)
+            {
+                lines.Add(new CargoLine(line.defName, line.count));
+            }
+
+            suitedVehicleDefs.Clear();
+            suitedVehicleDefs.AddRange(other.suitedVehicleDefs);
+        }
+
         public CargoTemplate Clone()
         {
             var copy = new CargoTemplate(name + " (copy)");

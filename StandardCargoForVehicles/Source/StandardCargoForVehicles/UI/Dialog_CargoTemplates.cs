@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using RimWorld;
 using StandardCargoForVehicles.Apply;
@@ -26,7 +27,16 @@ namespace StandardCargoForVehicles.UI
         // that reads the vehicle it was opened from.
         private readonly Thing openedFrom;
 
-        private CargoTemplate selected;
+        // Architecture 7: the dialog NEVER edits a stored template. `origin`
+        // is the stored one being looked at (null for a template that does
+        // not exist yet), `draft` is the detached copy every edit lands on.
+        private CargoTemplate origin;
+        private CargoTemplate draft;
+
+        // Set while a confirmed action is closing the window, so
+        // OnCloseRequest lets it through instead of prompting again.
+        private bool closingConfirmed;
+
         private Vector2 templateScroll;
         private Vector2 lineScroll;
 
@@ -48,8 +58,74 @@ namespace StandardCargoForVehicles.UI
 
             if (Templates.Count > 0)
             {
-                selected = Templates[0];
+                Select(Templates[0]);
             }
+        }
+
+        // Start drafting from a stored template. The caller is responsible
+        // for having resolved any previous draft first.
+        private void Select(CargoTemplate stored)
+        {
+            origin = stored;
+            draft = stored?.CloneExact();
+        }
+
+        // A draft with no stored counterpart, or one that no longer says what
+        // the stored template says. Content equality rather than a change
+        // flag, so typing a character and typing it back is not "dirty".
+        private bool IsDirty
+        {
+            get
+            {
+                if (draft == null)
+                {
+                    return false;
+                }
+
+                return origin == null || !draft.ContentEquals(origin);
+            }
+        }
+
+        // Every route out of a draft funnels through here: picking another
+        // template in the list, and closing the window by X, button or
+        // Escape. `proceed` runs once the draft is resolved, or never if the
+        // player cancels.
+        private void LeaveDraft(Action proceed)
+        {
+            if (!IsDirty)
+            {
+                proceed();
+                return;
+            }
+
+            Find.WindowStack.Add(new Dialog_ConfirmTemplateChanges(
+                draft.name,
+                origin != null,
+                () => { CommitOverwrite(); proceed(); },
+                () => { CommitAsNew(); proceed(); },
+                () => { draft = null; origin = null; proceed(); }));
+        }
+
+        private void CommitOverwrite()
+        {
+            origin.CopyFrom(draft);
+            Save();
+            Core.Logger.Message("template overwritten: " + origin.name + " (" + origin.lines.Count + " line(s))");
+        }
+
+        private void CommitAsNew()
+        {
+            CargoTemplate saved = draft.CloneExact();
+            Templates.Add(saved);
+            origin = saved;
+            draft = saved.CloneExact();
+            Save();
+            Core.Logger.Message("template saved as new: " + saved.name + " (" + saved.lines.Count + " line(s))");
+        }
+
+        private static void Save()
+        {
+            StandardCargoForVehiclesMod.Settings.Write();
         }
 
         private static List<CargoTemplate> Templates => StandardCargoForVehiclesMod.Settings.templates;
@@ -98,8 +174,14 @@ namespace StandardCargoForVehicles.UI
                 }
                 else
                 {
-                    Templates.Add(captured);
-                    selected = captured;
+                    // Architecture 7: a capture is a DRAFT. It used to be
+                    // added to the library on the spot, so a stray click
+                    // added a template nobody asked for.
+                    LeaveDraft(() =>
+                    {
+                        origin = null;
+                        draft = captured;
+                    });
                 }
             }
 
@@ -123,19 +205,28 @@ namespace StandardCargoForVehicles.UI
                     created.suitedVehicleDefs.Add(openedFromDefName);
                 }
 
-                Templates.Add(created);
-                selected = created;
+                LeaveDraft(() =>
+                {
+                    origin = null;
+                    draft = created;
+                });
             }
 
             var listRect = new Rect(inner.x, inner.y, inner.width, inner.height - RowHeight * 2f - 10f);
-            var view = new Rect(0f, 0f, listRect.width - 16f, Templates.Count * RowHeight);
+
+            // An unsaved new draft gets a row of its own at the bottom - it
+            // is not in the library yet and must not look as though it is.
+            bool pendingRow = draft != null && origin == null;
+            int rows = Templates.Count + (pendingRow ? 1 : 0);
+
+            var view = new Rect(0f, 0f, listRect.width - 16f, rows * RowHeight);
             Widgets.BeginScrollView(listRect, ref templateScroll, view);
 
             float y = 0f;
             foreach (CargoTemplate t in Templates)
             {
                 var row = new Rect(0f, y, view.width, RowHeight);
-                if (t == selected)
+                if (t == origin)
                 {
                     Widgets.DrawHighlightSelected(row);
                 }
@@ -149,15 +240,33 @@ namespace StandardCargoForVehicles.UI
                     GUI.color = Color.gray;
                 }
 
-                Widgets.Label(new Rect(row.x + 4f, row.y + 4f, row.width - 8f, row.height), t.name);
+                // The row shows the STORED name. The draft's name lives in
+                // the detail pane; showing it here would make an unsaved
+                // rename look committed.
+                Widgets.Label(new Rect(row.x + 4f, row.y + 4f, row.width - 8f, row.height),
+                    t.name + (t == origin && IsDirty ? " *" : ""));
                 GUI.color = Color.white;
 
                 if (Widgets.ButtonInvisible(row))
                 {
-                    selected = t;
+                    CargoTemplate clicked = t;
+                    if (clicked != origin)
+                    {
+                        LeaveDraft(() => Select(clicked));
+                    }
                 }
 
                 y += RowHeight;
+            }
+
+            if (pendingRow)
+            {
+                var row = new Rect(0f, y, view.width, RowHeight);
+                Widgets.DrawHighlightSelected(row);
+                GUI.color = new Color(1f, 0.9f, 0.5f);
+                Widgets.Label(new Rect(row.x + 4f, row.y + 4f, row.width - 8f, row.height),
+                    draft.name + " (unsaved)");
+                GUI.color = Color.white;
             }
 
             Widgets.EndScrollView();
@@ -168,7 +277,7 @@ namespace StandardCargoForVehicles.UI
             Widgets.DrawMenuSection(rect);
             var inner = rect.ContractedBy(6f);
 
-            if (selected == null)
+            if (draft == null)
             {
                 Widgets.Label(inner, "No template selected.");
                 return;
@@ -177,28 +286,40 @@ namespace StandardCargoForVehicles.UI
             float y = inner.y;
 
             Widgets.Label(new Rect(inner.x, y, 50f, 24f), "Name");
-            selected.name = Widgets.TextField(new Rect(inner.x + 54f, y, 260f, 24f), selected.name);
+            draft.name = Widgets.TextField(new Rect(inner.x + 54f, y, 260f, 24f), draft.name);
 
             if (Widgets.ButtonText(new Rect(inner.xMax - 150f, y, 70f, 24f), "Copy"))
             {
-                CargoTemplate copy = selected.Clone();
-                Templates.Add(copy);
-                selected = copy;
+                CargoTemplate copy = draft.Clone();
+                LeaveDraft(() =>
+                {
+                    origin = null;
+                    draft = copy;
+                });
+                return;
             }
 
-            if (Widgets.ButtonText(new Rect(inner.xMax - 74f, y, 74f, 24f), "Delete"))
+            // Delete is NOT drafted - architecture 7. It is an explicit
+            // destructive click on a stored template rather than a stray
+            // keystroke, and putting it behind the unsaved-changes prompt
+            // would read as a bug. Disabled for a draft that was never
+            // saved; there is nothing stored to delete.
+            if (Widgets.ButtonText(new Rect(inner.xMax - 74f, y, 74f, 24f), "Delete",
+                    active: origin != null))
             {
-                Templates.Remove(selected);
-                selected = Templates.Count > 0 ? Templates[0] : null;
+                Templates.Remove(origin);
+                Save();
+                Core.Logger.Message("template deleted: " + origin.name);
+                Select(Templates.Count > 0 ? Templates[0] : null);
                 return;
             }
 
             y += 30f;
 
             // --- vehicle type tags (decision 3) ---
-            string tags = selected.suitedVehicleDefs.Count == 0
+            string tags = draft.suitedVehicleDefs.Count == 0
                 ? "any vehicle"
-                : string.Join(", ", VehicleLabels(selected.suitedVehicleDefs).ToArray());
+                : string.Join(", ", VehicleLabels(draft.suitedVehicleDefs).ToArray());
             Widgets.Label(new Rect(inner.x, y, 60f, 24f), "Suits");
             if (Widgets.ButtonText(new Rect(inner.x + 54f, y, inner.width - 54f, 24f), tags))
             {
@@ -220,14 +341,37 @@ namespace StandardCargoForVehicles.UI
                 OpenAddItemMenu();
             }
 
+            // Saving without leaving. The prompt on the way out is the
+            // safety net, not the only way to commit.
+            bool dirty = IsDirty;
+            if (Widgets.ButtonText(new Rect(inner.xMax - 250f, inner.yMax - RowHeight, 120f, RowHeight),
+                    "Save", active: dirty && origin != null))
+            {
+                CommitOverwrite();
+            }
+
+            if (Widgets.ButtonText(new Rect(inner.xMax - 124f, inner.yMax - RowHeight, 124f, RowHeight),
+                    "Save as new", active: dirty || origin == null))
+            {
+                CommitAsNew();
+            }
+
+            if (dirty)
+            {
+                GUI.color = new Color(1f, 0.9f, 0.5f);
+                Widgets.Label(new Rect(inner.x + 150f, inner.yMax - RowHeight + 6f, 200f, 24f),
+                    origin == null ? "unsaved new template" : "unsaved changes");
+                GUI.color = Color.white;
+            }
+
             var listRect = new Rect(inner.x, y, inner.width, inner.yMax - y - RowHeight - 6f);
-            var view = new Rect(0f, 0f, listRect.width - 16f, selected.lines.Count * RowHeight);
+            var view = new Rect(0f, 0f, listRect.width - 16f, draft.lines.Count * RowHeight);
             Widgets.BeginScrollView(listRect, ref lineScroll, view);
 
             float ly = 0f;
-            for (int i = 0; i < selected.lines.Count; i++)
+            for (int i = 0; i < draft.lines.Count; i++)
             {
-                CargoLine line = selected.lines[i];
+                CargoLine line = draft.lines[i];
                 var row = new Rect(0f, ly, view.width, RowHeight);
 
                 if (i % 2 == 1)
@@ -254,20 +398,20 @@ namespace StandardCargoForVehicles.UI
 
                 if (i > 0 && Widgets.ButtonText(new Rect(row.xMax - 160f, row.y + 2f, 28f, 24f), "^"))
                 {
-                    selected.lines[i] = selected.lines[i - 1];
-                    selected.lines[i - 1] = line;
+                    draft.lines[i] = draft.lines[i - 1];
+                    draft.lines[i - 1] = line;
                 }
 
-                if (i < selected.lines.Count - 1
+                if (i < draft.lines.Count - 1
                     && Widgets.ButtonText(new Rect(row.xMax - 128f, row.y + 2f, 28f, 24f), "v"))
                 {
-                    selected.lines[i] = selected.lines[i + 1];
-                    selected.lines[i + 1] = line;
+                    draft.lines[i] = draft.lines[i + 1];
+                    draft.lines[i + 1] = line;
                 }
 
                 if (Widgets.ButtonText(new Rect(row.xMax - 90f, row.y + 2f, 74f, 24f), "Remove"))
                 {
-                    selected.lines.RemoveAt(i);
+                    draft.lines.RemoveAt(i);
                     break;
                 }
 
@@ -293,22 +437,22 @@ namespace StandardCargoForVehicles.UI
         {
             var options = new List<FloatMenuOption>
             {
-                new FloatMenuOption("Any vehicle (clear all)", () => selected.suitedVehicleDefs.Clear())
+                new FloatMenuOption("Any vehicle (clear all)", () => draft.suitedVehicleDefs.Clear())
             };
 
             foreach (KeyValuePair<string, string> pair in VehicleReader.AllVehicleDefs())
             {
                 string defName = pair.Key;
-                bool on = selected.suitedVehicleDefs.Contains(defName);
+                bool on = draft.suitedVehicleDefs.Contains(defName);
                 options.Add(new FloatMenuOption((on ? "✓ " : "    ") + pair.Value, () =>
                 {
-                    if (selected.suitedVehicleDefs.Contains(defName))
+                    if (draft.suitedVehicleDefs.Contains(defName))
                     {
-                        selected.suitedVehicleDefs.Remove(defName);
+                        draft.suitedVehicleDefs.Remove(defName);
                     }
                     else
                     {
-                        selected.suitedVehicleDefs.Add(defName);
+                        draft.suitedVehicleDefs.Add(defName);
                     }
                 }));
             }
@@ -347,7 +491,7 @@ namespace StandardCargoForVehicles.UI
 
                 ThingDef captured = def;
                 options.Add(new FloatMenuOption(def.LabelCap, () =>
-                    selected.lines.Add(new CargoLine(captured.defName, 1))));
+                    draft.lines.Add(new CargoLine(captured.defName, 1))));
             }
 
             options.SortBy(o => o.Label);
@@ -371,10 +515,33 @@ namespace StandardCargoForVehicles.UI
             return def.thingClass != null && typeof(MinifiedThing).IsAssignableFrom(def.thingClass);
         }
 
+        // The veto hook. Verse.WindowStack.TryRemove calls this and keeps the
+        // window open when it returns false - confirmed 2026-09-07 by
+        // resolving the call tokens in TryRemove's IL. It covers the X, the
+        // Close button and Escape alike, which is why the prompt is here
+        // rather than on each of them.
+        public override bool OnCloseRequest()
+        {
+            if (closingConfirmed || !IsDirty)
+            {
+                return base.OnCloseRequest();
+            }
+
+            LeaveDraft(() =>
+            {
+                closingConfirmed = true;
+                Close();
+            });
+
+            return false;
+        }
+
+        // PreClose used to write the settings unconditionally, which is how
+        // an accidental edit reached the file with no confirmation at all.
+        // Writing now happens only on Overwrite or Save as new.
         public override void PreClose()
         {
             base.PreClose();
-            StandardCargoForVehiclesMod.Settings.Write();
         }
     }
 }
