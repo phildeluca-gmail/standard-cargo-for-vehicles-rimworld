@@ -36,7 +36,7 @@ namespace StandardCargoForVehicles.Core
 
         public override string SettingsCategory()
         {
-            return "Standard Cargo for Vehicles";
+            return "Ketjak's Standard Cargo for Vehicles";
         }
 
         // Deliberately thin. Decision 13 puts template editing on a gizmo on a
