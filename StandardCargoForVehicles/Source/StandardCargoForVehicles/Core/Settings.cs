@@ -25,13 +25,13 @@ namespace StandardCargoForVehicles.Core
         // Off by default, and it must be. DoNotBeLazy lost three sessions of
         // evidence to logging that fired per click; this mod logs once per
         // apply, but the setting stays opt-in regardless.
-        public bool verboseLogging;
+        public bool verboseLogging = true;
 
         public override void ExposeData()
         {
             base.ExposeData();
             Scribe_Collections.Look(ref templates, "templates", LookMode.Deep);
-            Scribe_Values.Look(ref verboseLogging, "verboseLogging", false);
+            Scribe_Values.Look(ref verboseLogging, "verboseLogging", true);
             Scribe_Values.Look(ref formatVersion, "formatVersion", 0);
 
             if (templates == null)
