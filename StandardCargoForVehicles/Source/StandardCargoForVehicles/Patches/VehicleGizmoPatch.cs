@@ -52,6 +52,7 @@ namespace StandardCargoForVehicles.Patches
                 return;
             }
 
+            // LOCKED (scv H1): the patch and its startup line passed test 0.2 five times. Do not change without the user's order naming it.
             try
             {
                 harmony.Patch(target, postfix: new HarmonyMethod(typeof(VehicleGizmoPatch), nameof(Postfix)));
