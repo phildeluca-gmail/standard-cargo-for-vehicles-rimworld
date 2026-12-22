@@ -330,7 +330,7 @@ namespace StandardCargoForVehicles.UI
 
             GUI.color = Color.gray;
             Widgets.Label(new Rect(inner.x, y, inner.width, 20f),
-                "Order is fill priority: when the vehicle runs out of room, lines nearer the top are loaded first.");
+                "All lines are added, even over capacity. Line order does not set what loads first.");
             GUI.color = Color.white;
             y += 24f;
 

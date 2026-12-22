@@ -48,7 +48,7 @@ namespace StandardCargoForVehicles.Core
             list.Begin(inRect);
 
             list.CheckboxLabeled("Verbose logging", ref Settings.verboseLogging,
-                "Writes one [StandardCargoForVehicles] line per template applied. Off by default.");
+                "Writes one [StandardCargoForVehicles] line per template applied. On by default.");
 
             list.Gap();
             list.Label("Templates are edited from a vehicle: select one and use the "

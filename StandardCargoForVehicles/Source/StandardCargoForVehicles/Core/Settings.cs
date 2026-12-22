@@ -22,9 +22,9 @@ namespace StandardCargoForVehicles.Core
         // exactly what the default gives us for free.
         public int formatVersion;
 
-        // Off by default, and it must be. DoNotBeLazy lost three sessions of
+        // On by default. DoNotBeLazy lost three sessions of
         // evidence to logging that fired per click; this mod logs once per
-        // apply, but the setting stays opt-in regardless.
+        // apply, and the player can turn it off.
         public bool verboseLogging = true;
 
         public override void ExposeData()
